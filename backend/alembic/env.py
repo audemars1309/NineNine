@@ -10,7 +10,8 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.db.base import Base
@@ -20,8 +21,10 @@ import app.models  # noqa: F401  (side-effect import)
 
 config = context.config
 
-# Inject the runtime database URL from settings.
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# The runtime database URL comes from settings (env DATABASE_URL) and is passed
+# straight to SQLAlchemy — never through Alembic's configparser, which would treat
+# a URL-encoded password containing "%" (e.g. %26, %40) as interpolation syntax
+# and raise "invalid interpolation syntax".
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -44,11 +47,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations with a live database connection."""
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(settings.database_url, poolclass=NullPool, future=True)
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
