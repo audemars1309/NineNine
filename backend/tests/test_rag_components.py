@@ -11,7 +11,11 @@ from app.services.grounding import verify_grounding
 from app.services.models_registry import DEFAULT_MODELS, ModelConfig, next_tier_up
 from app.services.retrieval.bm25 import bm25_search
 from app.services.retrieval.fusion import reciprocal_rank_fusion
-from app.services.retrieval.hybrid import ScoredChunk
+from app.services.retrieval.hybrid import (
+    ScoredChunk,
+    _compute_confidence,
+    _method_agreement,
+)
 from app.services.routing import route
 
 _MODELS = [ModelConfig(**spec) for spec in DEFAULT_MODELS if spec["enabled"]]
@@ -70,6 +74,15 @@ def test_complexity_simple_vs_complex() -> None:
     assert complex_q.recommended_model_tier in {"medium", "large"}
 
 
+def test_enumeration_widens_depth_without_raising_tier() -> None:
+    # "List all ..." questions need breadth to cover every item but not a stronger
+    # model: depth increases, tier and complexity stay on the cheap path.
+    plain = analyze_complexity("my projects", min_depth=2, max_depth=8)
+    listed = analyze_complexity("list all my projects", min_depth=2, max_depth=8)
+    assert listed.recommended_retrieval_depth > plain.recommended_retrieval_depth
+    assert listed.recommended_model_tier == "small"
+
+
 # ---- Grounding ----
 def test_grounding_supported_answer_passes() -> None:
     passages = ["Electronics may be returned within 30 days for a full refund."]
@@ -105,6 +118,75 @@ def test_grounding_refusal_is_accepted() -> None:
     )
     assert result.verdict is True
     assert result.is_refusal is True
+
+
+def test_grounding_synthesises_across_passages() -> None:
+    # An enumeration answer legitimately draws each fact from a different chunk;
+    # grounding must credit support from the context as a whole (union), not
+    # penalise the answer because no single passage holds the whole sentence.
+    passages = [
+        "The payments platform was built with React and Node.js.",
+        "The analytics dashboard used Python and PostgreSQL.",
+    ]
+    result = verify_grounding(
+        answer=(
+            "You built the payments platform with React and Node.js [1]. "
+            "You built the analytics dashboard with Python and PostgreSQL [2]."
+        ),
+        passages=passages,
+        threshold=0.6,
+        num_sources=2,
+    )
+    assert result.verdict is True
+    assert result.grounding_score >= 0.6
+    # Both passages contributed evidence.
+    assert result.evidence_coverage == 1.0
+
+
+def test_grounding_ignores_function_words() -> None:
+    # Support must reflect content words; a sentence padded with stopwords whose
+    # content terms are all present in context should still be graded as grounded.
+    passages = ["Warranty covers manufacturing defects for 12 months."]
+    result = verify_grounding(
+        answer="The warranty covers manufacturing defects for 12 months. [1]",
+        passages=passages,
+        threshold=0.6,
+        num_sources=1,
+    )
+    assert result.verdict is True
+    assert result.grounding_score >= 0.6
+
+
+# ---- Retrieval confidence (calibrated) ----
+def _sc(score: float) -> ScoredChunk:
+    return ScoredChunk(chunk=_chunk("x"), score=score)
+
+
+def test_confidence_anchored_to_top_with_capped_bonuses() -> None:
+    top = 0.6
+    candidates = [_sc(top), _sc(0.5), _sc(0.4), _sc(0.2)]
+    conf, signals = _compute_confidence(candidates, agreement=0.5)
+    assert 0.0 <= conf <= 1.0
+    # Never below the best-evidence score, never more than +0.20 above it.
+    assert top <= conf <= top + 0.20
+    assert set(signals) == {"top_score", "mean_head_score", "method_agreement", "separation"}
+
+
+def test_confidence_rewards_method_agreement() -> None:
+    candidates = [_sc(0.5), _sc(0.4), _sc(0.3)]
+    low = _compute_confidence(candidates, agreement=0.0)[0]
+    high = _compute_confidence(candidates, agreement=1.0)[0]
+    # When vector and BM25 corroborate each other, confidence is higher.
+    assert high > low
+
+
+def test_method_agreement_jaccard() -> None:
+    a, b, c, d = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    vec = [(a, 0.9), (b, 0.8), (c, 0.7)]
+    bm25 = [(b, 5.0), (c, 4.0), (d, 3.0)]
+    # Shared {b, c} over union {a, b, c, d} = 0.5.
+    assert _method_agreement(vec, bm25) == 0.5
+    assert _method_agreement([], bm25) == 0.0
 
 
 # ---- Routing ----

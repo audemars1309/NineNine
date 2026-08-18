@@ -306,7 +306,7 @@ export interface Analysis {
   request_id?: string;
   cache: { hit: boolean; enabled?: boolean; similarity?: number; cached_query?: string; age_seconds?: number; hit_count?: number };
   complexity?: { score: number; reasoning_level: string; ambiguity: number; recommended_tier: string; reasons: string[] };
-  retrieval?: { corpus_size: number; vector_candidates: number; bm25_candidates: number; fused_candidates: number; reranked: number; confidence: number };
+  retrieval?: { corpus_size: number; vector_candidates: number; bm25_candidates: number; fused_candidates: number; reranked: number; selected?: number; confidence: number };
   adaptive?: Record<string, number>;
   compression?: { enabled: boolean; tokens_before: number; tokens_after: number; ratio: number };
   routing?: { selected_model: string; tier: string; reasons: string[]; alternatives: { tier: string; model: string; capability_rank: number; selected: boolean }[] };

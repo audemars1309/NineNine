@@ -33,6 +33,7 @@ from app.services.cache.base import SemanticCache
 from app.services.compression import compress_context
 from app.services.cost_engine import cache_hit_cost, compute_cost
 from app.services.embeddings.base import EmbeddingProvider
+from app.services.escalation import decide_escalation
 from app.services.grounding import verify_grounding
 from app.services.llm.base import (
     ChatMessage,
@@ -83,6 +84,10 @@ class PipelineOptions:
     verification_enabled: bool = True
     escalation_enabled: bool = True
     forced_model: str | None = None
+    # When True (chat), the orchestrator may skip stages that are provably
+    # unnecessary for a given query (e.g. compression on a compact, high-confidence
+    # context). Evaluation sets this False so ablations execute deterministically.
+    adaptive_pipeline: bool = True
 
     @classmethod
     def from_settings(cls) -> PipelineOptions:
@@ -241,15 +246,33 @@ class NineNineOrchestrator:
             nodes["adaptive_retrieval"] = "skipped"
             adaptive_stats = {"selected": len(selected_chunks), "adaptive": False}
 
-        # ---- Compression ----
-        compression = compress_context(
-            selected_chunks, query=query, enabled=opts.compression_enabled
+        # ---- Compression (adaptively skipped on the fast path) ----
+        # A simple, well-supported query whose selected context is already compact
+        # gains almost nothing from compression while risking the loss of evidence
+        # the grounding check depends on. Skip it and show that in the pipeline.
+        fast_path = (
+            opts.adaptive_pipeline
+            and opts.compression_enabled
+            and complexity.reasoning_level == "low"
+            and retrieval.confidence >= settings.fast_path_confidence
+            and 0 < len(selected_chunks) <= settings.fast_path_max_chunks
         )
-        nodes["context_compressor"] = "completed" if opts.compression_enabled else "skipped"
-        if opts.compression_enabled:
+        compress_now = opts.compression_enabled and not fast_path
+        compression = compress_context(
+            selected_chunks, query=query, enabled=compress_now
+        )
+        if compress_now:
+            nodes["context_compressor"] = "completed"
             yield ev("compression", "COMPRESSION_COMPLETED",
                      tokens_before=compression.tokens_before,
                      tokens_after=compression.tokens_after, ratio=compression.ratio)
+        else:
+            nodes["context_compressor"] = "skipped"
+            if fast_path:
+                yield ev("compression", "COMPRESSION_SKIPPED",
+                         reason="compact high-confidence context",
+                         chunks=len(selected_chunks),
+                         confidence=round(retrieval.confidence, 4))
 
         baseline_context_tokens = sum(
             estimate_tokens(c.chunk.content) for c in retrieval.candidates
@@ -263,6 +286,7 @@ class NineNineOrchestrator:
                 retrieval_confidence=retrieval.confidence,
                 quality_threshold=settings.grounding_threshold,
                 budget_at_risk=budget_at_risk,
+                low_confidence_threshold=settings.router_low_confidence_threshold,
             )
             model = routing.model
             nodes["cost_quality_router"] = "completed"
@@ -282,6 +306,7 @@ class NineNineOrchestrator:
         attempts = 0
         escalated = False
         escalation_path = [model.model_name]
+        escalation_reason: str | None = None
         answer = ""
         usage_prompt = usage_completion = 0
         grounding = None
@@ -322,19 +347,36 @@ class NineNineOrchestrator:
             if (
                 not opts.escalation_enabled
                 or grounding is None
-                or grounding.verdict
                 or attempts >= settings.max_escalations
             ):
+                break
+            # Multi-signal decision: grounding alone does not force an expensive
+            # retry. A borderline miss on a simple, well-supported answer is held
+            # on the cheaper model; a genuine failure still escalates.
+            decision = decide_escalation(
+                grounding=grounding,
+                complexity=complexity,
+                retrieval_confidence=retrieval.confidence,
+                threshold=settings.grounding_threshold,
+                grounding_margin=settings.escalation_grounding_margin,
+                min_confidence=settings.escalation_min_confidence,
+            )
+            if not decision.escalate:
+                escalation_reason = decision.reason
+                yield ev("escalation", "ESCALATION_SKIPPED", status="completed",
+                         reason=decision.reason,
+                         grounding_score=grounding.grounding_score)
                 break
             nxt = next_tier_up(models, model)
             if nxt is None:
                 break
             attempts += 1
             escalated = True
+            escalation_reason = decision.reason
             nodes["escalation"] = "completed"
             yield ev("escalation", "ESCALATION_STARTED",
                      from_model=model.model_name, to_model=nxt.model_name,
-                     reason=f"grounding {grounding.grounding_score:.2f} < {settings.grounding_threshold}")
+                     reason=decision.reason)
             widened = compress_context(
                 retrieval.candidates, query=query, enabled=opts.compression_enabled
             )
@@ -371,7 +413,13 @@ class NineNineOrchestrator:
                 "recommended_tier": complexity.recommended_model_tier,
                 "reasons": complexity.reasons,
             },
-            "retrieval": {**retrieval.stats, "confidence": round(retrieval.confidence, 4)},
+            "retrieval": {
+                **retrieval.stats,
+                "confidence": round(retrieval.confidence, 4),
+                # The chunks actually sent to the model (post adaptive selection),
+                # distinct from the reranked candidate count.
+                "selected": adaptive_stats.get("selected", len(selected_chunks)),
+            },
             "adaptive": adaptive_stats,
             "compression": {
                 "enabled": opts.compression_enabled,
@@ -394,6 +442,7 @@ class NineNineOrchestrator:
                 "score": grounding.grounding_score if grounding else None,
                 "verdict": grounding.verdict if grounding else None,
                 "citation_coverage": grounding.citation_coverage if grounding else None,
+                "evidence_coverage": grounding.evidence_coverage if grounding else None,
                 "is_refusal": grounding.is_refusal if grounding else False,
             },
             "cost": {
@@ -401,7 +450,10 @@ class NineNineOrchestrator:
                 "saved_usd": cost.saved_usd, "saved_pct": cost.saved_pct,
                 "breakdown": cost.breakdown,
             },
-            "escalation": {"occurred": escalated, "attempts": attempts, "path": escalation_path},
+            "escalation": {
+                "occurred": escalated, "attempts": attempts, "path": escalation_path,
+                "reason": escalation_reason,
+            },
             "budget": budget_state,
             "latency_ms": latency_ms,
             "node_states": nodes,

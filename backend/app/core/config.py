@@ -113,6 +113,21 @@ class Settings(BaseSettings):
     # ---- Quality / routing / escalation ----
     grounding_threshold: float = Field(default=0.6)  # min grounding to accept
     max_escalations: int = Field(default=1)
+    # Retrieval confidence below this nudges the router up one capability tier.
+    router_low_confidence_threshold: float = Field(default=0.35)
+    # A grounding miss within this margin of the threshold is treated as
+    # "borderline" — escalation is held if evidence is otherwise strong.
+    escalation_grounding_margin: float = Field(default=0.15)
+    # Minimum retrieval confidence for the escalation guard to trust the cheaper
+    # model on a borderline grounding miss (and to escalate a refusal).
+    escalation_min_confidence: float = Field(default=0.45)
+
+    # ---- Adaptive pipeline (fast path for simple, well-supported queries) ----
+    # When a query is low-complexity, retrieval confidence is high, and the
+    # selected context is already compact, context compression is skipped — it
+    # would trim little and risks dropping evidence the grounding check needs.
+    fast_path_confidence: float = Field(default=0.45)
+    fast_path_max_chunks: int = Field(default=4)
 
     @property
     def max_upload_size_bytes(self) -> int:

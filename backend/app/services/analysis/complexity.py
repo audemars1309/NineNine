@@ -85,6 +85,12 @@ def analyze_complexity(
         reasoning_level, tier = "high", "large"
 
     depth = min_depth + round(complexity * (max_depth - min_depth))
+    # Enumeration/list questions ("list all my projects") need breadth to cover
+    # every item, but not deeper reasoning — so they widen retrieval by one chunk
+    # WITHOUT raising the model tier or the complexity score. This keeps "list"
+    # queries on the cheap tier while still retrieving enough evidence.
+    if enumeration_hits:
+        depth += 1
     depth = max(min_depth, min(max_depth, depth))
 
     return ComplexityResult(

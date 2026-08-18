@@ -85,13 +85,18 @@ class EvaluationRunner:
                 cache_enabled=False, retrieval_enabled=True, adaptive_enabled=True,
                 compression_enabled=True, routing_enabled=False,
                 verification_enabled=True, escalation_enabled=False, forced_model=forced_model,
+                adaptive_pipeline=False,
             )
         else:
             spec = VARIANTS.get(variant)
             if not spec:
                 raise ValueError(f"Unknown variant: {variant}")
             forced_model = self._forced_model_name(spec["forced_tier"])
-            opts = PipelineOptions(**spec["options"], forced_model=forced_model)
+            # Ablations must execute exactly the toggled stages, so the per-query
+            # fast path (which can skip compression) is disabled for evaluation.
+            opts = PipelineOptions(
+                **spec["options"], forced_model=forced_model, adaptive_pipeline=False
+            )
 
         run = EvaluationRun(
             user_id=user_id, knowledge_base_id=kb_id, name=name, variant=variant,

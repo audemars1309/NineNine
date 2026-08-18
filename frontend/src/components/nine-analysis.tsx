@@ -120,8 +120,10 @@ export function NineNineAnalysis({ analysis }: { analysis: Analysis }) {
             {analysis.retrieval && (
               <p>
                 <span className="text-faint">Retrieval:</span>{" "}
-                {analysis.retrieval.corpus_size} chunks searched, {analysis.retrieval.reranked}{" "}
-                selected (vector {analysis.retrieval.vector_candidates} + BM25{" "}
+                {analysis.retrieval.corpus_size} chunks searched,{" "}
+                {analysis.retrieval.reranked} reranked,{" "}
+                {analysis.retrieval.selected ?? analysis.retrieval.reranked} used (vector{" "}
+                {analysis.retrieval.vector_candidates} + BM25{" "}
                 {analysis.retrieval.bm25_candidates} → fused)
               </p>
             )}

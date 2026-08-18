@@ -34,6 +34,7 @@ def route(
     quality_threshold: float,
     budget_at_risk: bool = False,
     min_rank: int = 1,
+    low_confidence_threshold: float = 0.35,
 ) -> RoutingDecision:
     if not models:
         raise ValueError("No enabled models available for routing.")
@@ -45,7 +46,7 @@ def route(
         f"{complexity.recommended_model_tier}"
     ]
 
-    if retrieval_confidence < 0.35:
+    if retrieval_confidence < low_confidence_threshold:
         required += 1
         reasons.append("low retrieval confidence → +1 tier")
     if complexity.ambiguity_score > 0.6:

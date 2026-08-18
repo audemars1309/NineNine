@@ -14,6 +14,15 @@ from app.services.retrieval.fusion import reciprocal_rank_fusion
 from app.services.retrieval.reranker import rerank
 from app.services.retrieval.vector import vector_search
 
+# How many head items of each method's ranking to compare for agreement.
+_AGREEMENT_WINDOW = 10
+# Corroboration bonuses added on top of the best-evidence score (see
+# _compute_confidence). Each is capped so confidence stays anchored to real
+# relevance and can rise at most +0.20 above the top score.
+_BONUS_AGREEMENT = 0.10  # vector and BM25 independently surface the same chunks
+_BONUS_BREADTH = 0.05  # several strong chunks, not one lucky hit
+_BONUS_SEPARATION = 0.05  # the top evidence clearly stands out from the rest
+
 
 @dataclass
 class ScoredChunk:
@@ -24,8 +33,70 @@ class ScoredChunk:
 @dataclass
 class RetrievalResult:
     candidates: list[ScoredChunk]
-    confidence: float  # top rerank score
+    confidence: float  # calibrated retrieval confidence in [0,1]
     stats: dict = field(default_factory=dict)
+
+
+def _method_agreement(
+    vec_hits: list[tuple[uuid.UUID, float]],
+    bm25_hits: list[tuple[uuid.UUID, float]],
+    window: int = _AGREEMENT_WINDOW,
+) -> float:
+    """Jaccard overlap of the two retrievers' head rankings.
+
+    When vector search and lexical BM25 independently surface the same chunks, the
+    evidence is corroborated and confidence should be higher; when they disagree,
+    the retrieval is shakier. Returns 0..1 (0 when either side is empty).
+    """
+    vec_ids = {i for i, _ in vec_hits[:window]}
+    bm25_ids = {i for i, _ in bm25_hits[:window]}
+    if not vec_ids or not bm25_ids:
+        return 0.0
+    return len(vec_ids & bm25_ids) / len(vec_ids | bm25_ids)
+
+
+def _compute_confidence(
+    candidates: list[ScoredChunk],
+    agreement: float,
+) -> tuple[float, dict]:
+    """Calibrated retrieval confidence, anchored to the best-evidence score.
+
+    A single top-1 rerank score is a thin proxy: a factual answer can sit in a
+    chunk whose query overlap is modest (function-word-heavy questions), while a
+    single lucky lexical hit can look confident on otherwise weak retrieval.
+
+    Confidence therefore starts from the *quality of the best evidence* (the top
+    rerank score — the same quantity the pipeline used before) and is refined
+    UPWARD by corroboration signals: whether the two retrieval methods *agree*,
+    whether *several* strong chunks support the answer (breadth), and whether the
+    top evidence clearly *separates* from the rest. Keeping the top score as the
+    anchor means confidence stays on the same scale as before (so thresholds
+    remain meaningful) and never claims more than the evidence supports — the
+    extra terms only reward independent corroboration, capped at +0.20.
+    """
+    if not candidates:
+        return 0.0, {}
+    top = candidates[0].score
+    head = [c.score for c in candidates[:5]]
+    mean_head = sum(head) / len(head)
+    rest = [c.score for c in candidates[1:6]]
+    separation = max(0.0, top - (sum(rest) / len(rest))) if rest else 0.0
+
+    breadth = (mean_head / top) if top > 0 else 0.0  # 0..1: how strong the head is
+    confidence = (
+        top
+        + _BONUS_AGREEMENT * agreement
+        + _BONUS_BREADTH * min(1.0, breadth)
+        + _BONUS_SEPARATION * min(1.0, separation)
+    )
+    confidence = max(0.0, min(1.0, confidence))
+    signals = {
+        "top_score": round(top, 4),
+        "mean_head_score": round(mean_head, 4),
+        "method_agreement": round(agreement, 4),
+        "separation": round(separation, 4),
+    }
+    return round(confidence, 4), signals
 
 
 class HybridRetriever:
@@ -63,12 +134,14 @@ class HybridRetriever:
         top = reranked[:rerank_top_k]
         candidates = [ScoredChunk(chunk=chunk_map[i], score=s) for i, s in top]
 
-        confidence = candidates[0].score if candidates else 0.0
+        agreement = _method_agreement(vec_hits, bm25_hits)
+        confidence, confidence_signals = _compute_confidence(candidates, agreement)
         stats = {
             "corpus_size": len(corpus),
             "vector_candidates": len(vec_hits),
             "bm25_candidates": len(bm25_hits),
             "fused_candidates": len(fused),
             "reranked": len(candidates),
+            "confidence_signals": confidence_signals,
         }
         return RetrievalResult(candidates=candidates, confidence=confidence, stats=stats)
