@@ -1,0 +1,54 @@
+# ============================================================================
+# NineNine local infrastructure.
+# Phase 1 provisions the two stateful services the app depends on:
+#   - PostgreSQL with the pgvector extension (vector + relational store)
+#   - Redis (semantic cache)
+# The backend and frontend are run directly on the host during development
+# for fast reloads; they are containerized in a later phase.
+#
+# Usage:
+#   docker compose up -d
+#   docker compose ps
+#   docker compose down            # keeps volumes
+#   docker compose down -v         # wipes data
+# ============================================================================
+services:
+  postgres:
+    # pgvector's official image ships Postgres 16 with the extension preinstalled.
+    image: pgvector/pgvector:pg16
+    container_name: ninenine-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ninenine}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ninenine_dev_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-ninenine}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ninenine_pgdata:/var/lib/postgresql/data
+      # Ensures the vector extension exists even before the first migration runs.
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ninenine} -d ${POSTGRES_DB:-ninenine}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: ninenine-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    volumes:
+      - ninenine_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  ninenine_pgdata:
+  ninenine_redisdata:

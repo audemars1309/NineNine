@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   NineNine design system — premium dark AI-infrastructure aesthetic.
+   Committed dark theme (the product is presented as an observability platform).
+   ============================================================================ */
+:root {
+  --background: #06070a;
+  --surface: #0d0f14;
+  --surface-raised: #12151c;
+  --border: #1e2230;
+  --border-strong: #2a2f40;
+  --foreground: #e7e9ee;
+  --muted: #9aa1b1;
+  --faint: #626a7d;
+
+  /* Brand accents */
+  --accent: #6366f1; /* indigo */
+  --accent-2: #22d3ee; /* cyan */
+  --accent-3: #a855f7; /* violet */
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-3: var(--accent-3);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  /* Subtle radial field so the dark surface never reads as flat black. */
+  background-image:
+    radial-gradient(60rem 60rem at 80% -10%, rgba(99, 102, 241, 0.12), transparent 60%),
+    radial-gradient(50rem 50rem at 0% 10%, rgba(34, 211, 238, 0.08), transparent 55%);
+  background-attachment: fixed;
+}
+
+/* ---- Reusable primitives ---- */
+.glass {
+  background: color-mix(in oklab, var(--surface) 82%, transparent);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+}
+
+.gradient-text {
+  background: linear-gradient(120deg, var(--accent-2), var(--accent), var(--accent-3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.glow-ring {
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    0 8px 40px -12px rgba(99, 102, 241, 0.45);
+}
+
+/* Respect users who prefer reduced motion (accessibility requirement). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 40%, transparent);
+}
