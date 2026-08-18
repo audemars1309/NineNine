@@ -167,6 +167,9 @@ export default function ChatPage() {
       patchLastAssistant((m) => ({ ...m, streaming: false }));
     } finally {
       setStreaming(false);
+      // Safety net: always exit the per-message streaming state, even if a
+      // terminal (final/persisted/error) event never arrived.
+      patchLastAssistant((m) => ({ ...m, streaming: false }));
       // Refresh conversation list so a first-message title update appears.
       api.listConversations(kbId).then(setConversations).catch(() => {});
     }

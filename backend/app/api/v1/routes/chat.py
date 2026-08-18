@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.logging import get_logger
 from app.db.session import get_db
 from app.models.conversation import Conversation
 from app.models.user import User
@@ -28,7 +29,23 @@ from app.schemas.common import ApiResponse
 from app.services.chat_service import ChatService, build_orchestrator
 from app.services.llm.base import LLMError
 
+logger = get_logger("ninenine.chat")
+
 router = APIRouter(tags=["chat"])
+
+
+def _json_default(obj: object) -> object:
+    """JSON fallback for values the default encoder can't handle (e.g. numpy
+    scalars/arrays) so a stray value never breaks the event stream."""
+    if hasattr(obj, "item"):  # numpy scalar
+        return obj.item()
+    if hasattr(obj, "tolist"):  # numpy array
+        return obj.tolist()
+    return str(obj)
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, default=_json_default)}\n\n"
 
 _KB_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Knowledge base not found.")
 _CONV_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
@@ -166,18 +183,19 @@ def stream_query(
             ):
                 if event.get("event_type") == "final":
                     final = event
-                yield f"data: {json.dumps(event)}\n\n"
+                yield _sse(event)
+            if final is not None:
+                assistant = chat.persist_turn(
+                    conv, query=payload.query, answer=final["answer"], analysis=final["analysis"]
+                )
+                db.commit()
+                yield _sse({"event_type": "persisted", "message_id": str(assistant.id)})
         except LLMError as exc:
-            yield f"data: {json.dumps({'event_type': 'error', 'message': str(exc)})}\n\n"
-            return
-
-        if final is not None:
-            assistant = chat.persist_turn(
-                conv, query=payload.query, answer=final["answer"], analysis=final["analysis"]
-            )
-            db.commit()
-            done = {"event_type": "persisted", "message_id": str(assistant.id)}
-            yield f"data: {json.dumps(done)}\n\n"
+            yield _sse({"event_type": "error", "message": str(exc)})
+        except Exception:  # noqa: BLE001 - always emit a terminal event; never hang the client
+            logger.exception("chat stream failed")
+            db.rollback()
+            yield _sse({"event_type": "error", "message": "An internal error occurred while answering."})
 
     return StreamingResponse(
         sse(),

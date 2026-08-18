@@ -48,7 +48,10 @@ def rerank(
         lexical = (
             len(query_terms & chunk_terms) / len(query_terms) if query_terms else 0.0
         )
-        score = _SEMANTIC_WEIGHT * semantic + _LEXICAL_WEIGHT * lexical
+        # Cast to a plain Python float: on Postgres, pgvector returns embeddings
+        # as numpy arrays, so the cosine yields numpy.float64 — which is not
+        # JSON-serializable and would break the SSE/WS event stream downstream.
+        score = float(_SEMANTIC_WEIGHT * semantic + _LEXICAL_WEIGHT * lexical)
         scored.append((chunk.id, score))
     scored.sort(key=lambda t: t[1], reverse=True)
     return scored
