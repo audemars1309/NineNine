@@ -105,3 +105,14 @@ FK cascades, deliberate indexes, ownership columns.
 DB-agnostic via `DATABASE_URL`. Local Docker Postgres+pgvector for development;
 set `DATABASE_URL` to a Supabase connection string to use hosted Postgres — no
 Supabase SDK coupling.
+
+## Object storage
+
+Original uploaded files (PDF/DOCX/TXT) are persisted through a small
+storage-agnostic interface (`app/services/storage.py`): `SupabaseStorage`
+(production — a private Supabase Storage bucket via the Storage REST API with the
+service-role key, so files survive Render redeploys/restarts) or `InMemoryStorage`
+(ephemeral, tests/offline). Selected by `STORAGE_BACKEND`. Text extraction reads
+bytes from storage in-memory, so the RAG pipeline is decoupled from where files
+live. Files are never persisted on the Render filesystem; the service-role key is
+backend-only.

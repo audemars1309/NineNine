@@ -1,8 +1,8 @@
-"""Unit tests for text extraction across PDF, DOCX, and TXT."""
+"""Unit tests for text extraction across PDF, DOCX, and TXT (bytes-based)."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import io
 
 import fitz  # PyMuPDF
 import pytest
@@ -10,53 +10,47 @@ from app.services.extraction import ExtractionError, extract_document
 from docx import Document as DocxDocument
 
 
-def test_extract_txt(tmp_path: Path) -> None:
-    path = tmp_path / "note.txt"
-    path.write_text("Refunds are accepted within 30 days.", encoding="utf-8")
-    result = extract_document(str(path), "txt")
+def test_extract_txt() -> None:
+    data = b"Refunds are accepted within 30 days."
+    result = extract_document(data, "txt")
     assert "Refunds are accepted within 30 days." in result.pages[0].text
     assert result.total_chars > 0
 
 
-def test_extract_docx(tmp_path: Path) -> None:
-    path = tmp_path / "policy.docx"
+def test_extract_docx() -> None:
     doc = DocxDocument()
     doc.add_paragraph("Warranty covers manufacturing defects.")
     doc.add_paragraph("Shipping is free over 999 rupees.")
-    doc.save(str(path))
+    buffer = io.BytesIO()
+    doc.save(buffer)
 
-    result = extract_document(str(path), "docx")
+    result = extract_document(buffer.getvalue(), "docx")
     text = result.pages[0].text
     assert "Warranty covers manufacturing defects." in text
     assert "Shipping is free" in text
 
 
-def test_extract_pdf_has_page_numbers(tmp_path: Path) -> None:
-    path = tmp_path / "manual.pdf"
+def test_extract_pdf_has_page_numbers() -> None:
     doc = fitz.open()
     page1 = doc.new_page()
     page1.insert_text((72, 72), "Page one: product overview.")
     page2 = doc.new_page()
     page2.insert_text((72, 72), "Page two: troubleshooting steps.")
-    doc.save(str(path))
+    data = doc.tobytes()
     doc.close()
 
-    result = extract_document(str(path), "pdf")
+    result = extract_document(data, "pdf")
     assert len(result.pages) == 2
     assert result.pages[0].page_number == 1
     assert result.pages[1].page_number == 2
     assert "product overview" in result.pages[0].text
 
 
-def test_empty_text_raises(tmp_path: Path) -> None:
-    path = tmp_path / "blank.txt"
-    path.write_text("   \n\n   ", encoding="utf-8")
+def test_empty_text_raises() -> None:
     with pytest.raises(ExtractionError):
-        extract_document(str(path), "txt")
+        extract_document(b"   \n\n   ", "txt")
 
 
-def test_unsupported_extension_raises(tmp_path: Path) -> None:
-    path = tmp_path / "data.csv"
-    path.write_text("a,b,c", encoding="utf-8")
+def test_unsupported_extension_raises() -> None:
     with pytest.raises(ExtractionError):
-        extract_document(str(path), "csv")
+        extract_document(b"a,b,c", "csv")

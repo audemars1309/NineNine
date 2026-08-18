@@ -20,7 +20,7 @@ from app.models.enums import ProcessingStatus
 from app.models.knowledge_base import KnowledgeBase
 from app.repositories.document_repository import DocumentRepository
 from app.services.extraction import SUPPORTED_EXTENSIONS
-from app.services.storage import LocalFileStorage, get_file_storage
+from app.services.storage import DocumentStorage, get_file_storage
 
 logger = get_logger("ninenine.documents")
 
@@ -61,7 +61,7 @@ def validate_upload(*, filename: str, size_bytes: int) -> str:
 
 
 class DocumentService:
-    def __init__(self, session: Session, storage: LocalFileStorage | None = None) -> None:
+    def __init__(self, session: Session, storage: DocumentStorage | None = None) -> None:
         self._session = session
         self._repo = DocumentRepository(session)
         self._storage = storage or get_file_storage()

@@ -26,7 +26,7 @@ from app.repositories.document_repository import DocumentRepository
 from app.services.chunking import ChunkingService
 from app.services.embeddings import EmbeddingError, EmbeddingProvider, get_embedding_provider
 from app.services.extraction import ExtractionError, extract_document
-from app.services.storage import LocalFileStorage, get_file_storage
+from app.services.storage import DocumentStorage, get_file_storage
 
 logger = get_logger("ninenine.processing")
 
@@ -37,7 +37,7 @@ class DocumentProcessingService:
         session: Session,
         *,
         embedding_provider: EmbeddingProvider,
-        file_storage: LocalFileStorage,
+        file_storage: DocumentStorage,
         chunker: ChunkingService,
     ) -> None:
         self._session = session
@@ -77,8 +77,8 @@ class DocumentProcessingService:
         document = self._repo.get(version.document_id)
         assert document is not None
 
-        abs_path = self._storage.abs_path(version.storage_path)
-        extraction = extract_document(abs_path, document.file_extension)
+        data = self._storage.read(version.storage_path)
+        extraction = extract_document(data, document.file_extension)
 
         chunks = self._chunker.chunk(extraction)
         if not chunks:

@@ -63,12 +63,21 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=64)
 
     # ---- Document ingestion ----
-    upload_dir: str = Field(default="uploads")
     max_upload_size_mb: int = Field(default=25)
     # Character-based chunking. Deliberately configurable; see ChunkingService
     # for the rationale behind the defaults.
     chunk_size: int = Field(default=1000)
     chunk_overlap: int = Field(default=150)
+
+    # ---- Object storage (original document files) ----
+    # "supabase" persists files in a private Supabase Storage bucket (production,
+    # survives Render restarts); "memory" is an ephemeral backend for tests /
+    # offline dev. Never stored permanently on the Render filesystem.
+    storage_backend: str = Field(default="memory")
+    supabase_url: str = Field(default="")
+    # Service-role key — backend-only, never exposed to the frontend.
+    supabase_service_role_key: str = Field(default="")
+    supabase_storage_bucket: str = Field(default="documents")
 
     # ---- LLM generation ----
     # Global override: "fake" forces the deterministic offline provider for every

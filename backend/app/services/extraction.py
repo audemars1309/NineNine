@@ -7,6 +7,7 @@ collapsed runs of blank lines / trailing spaces) so chunking is stable.
 
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass
 
@@ -56,19 +57,23 @@ def _normalize(text: str) -> str:
     return text.strip()
 
 
-def extract_document(path: str, extension: str) -> ExtractionResult:
-    """Extract normalized text from a file, dispatching on extension."""
+def extract_document(data: bytes, extension: str) -> ExtractionResult:
+    """Extract normalized text from raw bytes, dispatching on extension.
+
+    Operates entirely in memory so extraction is decoupled from where the file is
+    stored (local disk, Supabase Storage, ...).
+    """
     ext = extension.lower().lstrip(".")
     if ext not in SUPPORTED_EXTENSIONS:
         raise ExtractionError(f"Unsupported file type: {ext!r}")
 
     try:
         if ext == "pdf":
-            pages = _extract_pdf(path)
+            pages = _extract_pdf(data)
         elif ext == "docx":
-            pages = _extract_docx(path)
+            pages = _extract_docx(data)
         else:  # txt
-            pages = _extract_txt(path)
+            pages = _extract_txt(data)
     except ExtractionError:
         raise
     except Exception as exc:  # noqa: BLE001 - normalize any parser failure
@@ -84,9 +89,9 @@ def extract_document(path: str, extension: str) -> ExtractionResult:
     return result
 
 
-def _extract_pdf(path: str) -> list[ExtractedPage]:
+def _extract_pdf(data: bytes) -> list[ExtractedPage]:
     pages: list[ExtractedPage] = []
-    with fitz.open(path) as doc:
+    with fitz.open(stream=data, filetype="pdf") as doc:
         for index, page in enumerate(doc):
             pages.append(
                 ExtractedPage(page_number=index + 1, text=page.get_text("text"))
@@ -94,18 +99,16 @@ def _extract_pdf(path: str) -> list[ExtractedPage]:
     return pages
 
 
-def _extract_docx(path: str) -> list[ExtractedPage]:
-    docx = DocxDocument(path)
+def _extract_docx(data: bytes) -> list[ExtractedPage]:
+    docx = DocxDocument(io.BytesIO(data))
     text = "\n".join(paragraph.text for paragraph in docx.paragraphs)
     # DOCX has no reliable page boundaries; represent as a single page.
     return [ExtractedPage(page_number=None, text=text)]
 
 
-def _extract_txt(path: str) -> list[ExtractedPage]:
-    with open(path, "rb") as fh:
-        raw = fh.read()
+def _extract_txt(data: bytes) -> list[ExtractedPage]:
     try:
-        text = raw.decode("utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
-        text = raw.decode("latin-1", errors="replace")
+        text = data.decode("latin-1", errors="replace")
     return [ExtractedPage(page_number=None, text=text)]

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from app.core.security import hash_password
 from app.models.document import Document, DocumentVersion
 from app.models.enums import ProcessingStatus
@@ -14,7 +12,7 @@ from app.services.chunking import ChunkingService
 from app.services.document_processing import DocumentProcessingService
 from app.services.embeddings.base import EmbeddingError
 from app.services.embeddings.fake_provider import FakeEmbeddingProvider
-from app.services.storage import LocalFileStorage
+from app.services.storage import InMemoryStorage
 from sqlalchemy.orm import Session
 
 
@@ -26,7 +24,7 @@ class _FailingProvider:
         raise EmbeddingError("embedding backend unavailable")
 
 
-def _seed_version(session: Session, storage: LocalFileStorage, text: bytes) -> DocumentVersion:
+def _seed_version(session: Session, storage: InMemoryStorage, text: bytes) -> DocumentVersion:
     user = User(email="proc@ninenine.dev", hashed_password=hash_password("password123"))
     session.add(user)
     session.flush()
@@ -57,7 +55,7 @@ def _seed_version(session: Session, storage: LocalFileStorage, text: bytes) -> D
     return version
 
 
-def _service(session: Session, storage: LocalFileStorage, provider) -> DocumentProcessingService:
+def _service(session: Session, storage: InMemoryStorage, provider) -> DocumentProcessingService:
     return DocumentProcessingService(
         session,
         embedding_provider=provider,
@@ -67,9 +65,9 @@ def _service(session: Session, storage: LocalFileStorage, provider) -> DocumentP
 
 
 def test_success_stores_chunks_and_marks_completed(
-    db_session: Session, tmp_path: Path
+    db_session: Session
 ) -> None:
-    storage = LocalFileStorage(str(tmp_path))
+    storage = InMemoryStorage()
     version = _seed_version(db_session, storage, b"Return policy: 30 days. " * 40)
 
     _service(db_session, storage, FakeEmbeddingProvider(dimension=384)).process_version(
@@ -87,9 +85,9 @@ def test_success_stores_chunks_and_marks_completed(
 
 
 def test_embedding_failure_marks_failed_with_no_partial_chunks(
-    db_session: Session, tmp_path: Path
+    db_session: Session
 ) -> None:
-    storage = LocalFileStorage(str(tmp_path))
+    storage = InMemoryStorage()
     version = _seed_version(db_session, storage, b"Return policy: 30 days. " * 40)
 
     _service(db_session, storage, _FailingProvider()).process_version(version.id)

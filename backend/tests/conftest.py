@@ -27,7 +27,7 @@ os.environ["DATABASE_URL"] = f"sqlite+pysqlite:///{_DB_PATH.as_posix()}"
 os.environ["EMBEDDING_PROVIDER"] = "fake"
 os.environ["LLM_PROVIDER"] = "fake"  # deterministic offline LLM for tests
 os.environ["EMBEDDING_DIM"] = "384"  # smaller vectors keep the test DB light
-os.environ["UPLOAD_DIR"] = str(_TMP / "uploads")
+os.environ["STORAGE_BACKEND"] = "memory"  # ephemeral object storage for tests
 os.environ["MAX_UPLOAD_SIZE_MB"] = "1"  # keep the oversized-upload test cheap
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key")
 
@@ -42,17 +42,20 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _reset_database() -> Generator[None, None, None]:
-    """Fresh schema and empty semantic cache for every test."""
+    """Fresh schema, empty semantic cache, and empty object storage per test."""
     from app.services.cache.factory import reset_semantic_cache
+    from app.services.storage import reset_file_storage
 
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
     reset_semantic_cache()
+    reset_file_storage()
     try:
         yield
     finally:
         Base.metadata.drop_all(bind=engine)
         reset_semantic_cache()
+        reset_file_storage()
 
 
 @pytest.fixture()

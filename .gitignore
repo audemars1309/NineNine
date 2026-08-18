@@ -36,7 +36,6 @@ yarn-error.log*
 
 # ---- Data / uploads / models ----
 /data/
-backend/uploads/
 backend/.embeddings_cache/
 *.log
 
