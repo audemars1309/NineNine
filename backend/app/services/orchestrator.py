@@ -380,6 +380,10 @@ class NineNineOrchestrator:
             widened = compress_context(
                 retrieval.candidates, query=query, enabled=opts.compression_enabled
             )
+            # Escalation widens (and, if enabled, actually compresses) the context;
+            # keep the node state consistent with what really executed.
+            if widened.stats.get("enabled"):
+                nodes["context_compressor"] = "completed"
             passages = [_Passage(text=p.text, source=p.source) for p in widened.passages]
             compression = widened
             model = nxt
@@ -392,6 +396,17 @@ class NineNineOrchestrator:
         nodes["final_answer"] = "completed"
 
         # ---- Cost + analysis ----
+        # compress_context records in its stats whether it actually ran; this is
+        # the single source of truth for the compression telemetry (it also tracks
+        # the escalation re-compression, which reassigns `compression`).
+        compression_executed = bool(compression.stats.get("enabled"))
+        if compression_executed:
+            compression_reason = None
+        elif not opts.compression_enabled:
+            compression_reason = "disabled"
+        else:
+            compression_reason = "compact high-confidence context"
+
         cost = compute_cost(
             selected=model, baseline=top_model,
             prompt_tokens=usage_prompt, completion_tokens=usage_completion,
@@ -422,7 +437,13 @@ class NineNineOrchestrator:
             },
             "adaptive": adaptive_stats,
             "compression": {
-                "enabled": opts.compression_enabled,
+                # Reflect whether compression ACTUALLY executed on the final
+                # context (compress_context records this in its stats), so this
+                # agrees with node_states.context_compressor and the cost breakdown.
+                "enabled": compression_executed,
+                "executed": compression_executed,
+                "skipped": not compression_executed,
+                "reason": compression_reason,
                 "tokens_before": compression.tokens_before,
                 "tokens_after": compression.tokens_after,
                 "ratio": compression.ratio,

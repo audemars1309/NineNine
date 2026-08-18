@@ -15,6 +15,11 @@ supported. Two design choices keep the score honest rather than merely strict:
   from several chunks (common for enumeration/list questions) is grounded even
   though no single passage contains the whole sentence.
 
+Only genuine claim sentences count toward the score: list enumerators ("1.",
+"2."), numeric-only fragments and other markers the sentence splitter emits from
+numbered/bulleted answers carry no alphabetic content word and are excluded from
+the denominator, so a well-supported enumeration is not penalised for its format.
+
 Citation markers ([n]) are validated against the available passages, and
 `evidence_coverage` reports how much of the retrieved evidence the answer actually
 drew on. A transparent refusal ("not enough information ...") is treated as
@@ -52,6 +57,15 @@ def _content_tokens(text: str) -> set[str]:
     return {t for t in _WORD_RE.findall(text.lower()) if t not in _STOPWORDS}
 
 
+def _is_claim(content_terms: set[str]) -> bool:
+    """A fragment is a factual claim only if it carries at least one alphabetic
+    content word. This excludes list enumerators ("1.", "2.") and numeric-only
+    fragments — which the sentence splitter emits from numbered/bulleted answers —
+    so they never dilute the grounding denominator.
+    """
+    return any(any(c.isalpha() for c in t) for t in content_terms)
+
+
 @dataclass
 class GroundingResult:
     grounding_score: float  # 0..1
@@ -86,12 +100,16 @@ def verify_grounding(
     context_terms: set[str] = set().union(*passage_terms) if passage_terms else set()
 
     supported = 0
+    total = 0
     unsupported: list[str] = []
     contributing: set[int] = set()
     for sentence in sentences:
         s_terms = _content_tokens(sentence)
-        if not s_terms:
+        # Only genuine claims count: skip empty fragments and list-marker /
+        # numeric-only fragments that carry no alphabetic content word.
+        if not _is_claim(s_terms):
             continue
+        total += 1
         overlap = len(s_terms & context_terms) / len(s_terms)
         if overlap >= _SUPPORT_THRESHOLD:
             supported += 1
@@ -102,7 +120,6 @@ def verify_grounding(
         else:
             unsupported.append(sentence)
 
-    total = len([s for s in sentences if _content_tokens(s)])
     score = round(supported / total, 3) if total else 1.0
     evidence_coverage = (
         round(len(contributing) / len(passages), 3) if passages else 0.0

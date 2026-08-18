@@ -94,7 +94,15 @@ export function NineNineAnalysis({ analysis }: { analysis: Analysis }) {
             )}
             <Chip label="Tokens" value={`${analysis.llm.total_tokens}`} />
             {analysis.compression && (
-              <Chip label="Compression" value={`${(analysis.compression.ratio * 100).toFixed(0)}%`} />
+              <Chip
+                label="Compression"
+                value={
+                  analysis.compression.executed === false ||
+                  analysis.compression.skipped === true
+                    ? "Skipped"
+                    : `−${((1 - analysis.compression.ratio) * 100).toFixed(0)}%`
+                }
+              />
             )}
             {analysis.retrieval && (
               <Chip label="Confidence" value={analysis.retrieval.confidence.toFixed(2)} />

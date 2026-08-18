@@ -143,6 +143,43 @@ def test_grounding_synthesises_across_passages() -> None:
     assert result.evidence_coverage == 1.0
 
 
+def test_grounding_numbered_list_markers_do_not_dilute() -> None:
+    # A numbered enumeration whose items are all supported must score high: the
+    # "1."/"2." markers and the intro line must not count as unsupported claims.
+    passages = [
+        "I built a payments platform using React, Node.js and PostgreSQL.",
+        "I built a recommendation engine using Python, PyTorch and Redis.",
+        "I built an analytics dashboard using TypeScript, Next.js and BigQuery.",
+    ]
+    answer = (
+        "Here are the projects. "
+        "1. Payments platform using React, Node.js and PostgreSQL [1]. "
+        "2. Recommendation engine using Python, PyTorch and Redis [2]. "
+        "3. Analytics dashboard using TypeScript, Next.js and BigQuery [3]."
+    )
+    result = verify_grounding(answer=answer, passages=passages, threshold=0.6, num_sources=3)
+    assert result.verdict is True
+    assert result.grounding_score >= 0.6
+    # Only the real claim sentences are counted, not the bare "1." "2." "3." markers.
+    assert result.total_sentences <= 4
+    assert result.evidence_coverage == 1.0
+
+
+def test_grounding_numbered_list_still_flags_unsupported_item() -> None:
+    # The segmentation fix must NOT inflate scores: a genuinely unsupported list
+    # item is still counted against the score.
+    passages = ["I built a payments platform using React, Node.js and PostgreSQL."]
+    answer = (
+        "1. Payments platform using React, Node.js and PostgreSQL [1]. "
+        "2. The moon is made of green cheese and orbits Jupiter."
+    )
+    result = verify_grounding(answer=answer, passages=passages, threshold=0.6, num_sources=1)
+    # Two real claims, one supported → score ~0.5, below threshold.
+    assert result.total_sentences == 2
+    assert result.supported_sentences == 1
+    assert result.grounding_score < 0.6
+
+
 def test_grounding_ignores_function_words() -> None:
     # Support must reflect content words; a sentence padded with stopwords whose
     # content terms are all present in context should still be graded as grounded.

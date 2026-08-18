@@ -308,7 +308,7 @@ export interface Analysis {
   complexity?: { score: number; reasoning_level: string; ambiguity: number; recommended_tier: string; reasons: string[] };
   retrieval?: { corpus_size: number; vector_candidates: number; bm25_candidates: number; fused_candidates: number; reranked: number; selected?: number; confidence: number };
   adaptive?: Record<string, number>;
-  compression?: { enabled: boolean; tokens_before: number; tokens_after: number; ratio: number };
+  compression?: { enabled: boolean; executed?: boolean; skipped?: boolean; reason?: string | null; tokens_before: number; tokens_after: number; ratio: number };
   routing?: { selected_model: string; tier: string; reasons: string[]; alternatives: { tier: string; model: string; capability_rank: number; selected: boolean }[] };
   llm: { provider: string | null; model: string | null; prompt_tokens: number; completion_tokens: number; total_tokens: number };
   grounding: { score: number | null; verdict: boolean | null; supported_sentences?: number; total_sentences?: number; citation_coverage?: number; is_refusal?: boolean };
